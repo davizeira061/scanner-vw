@@ -283,6 +283,12 @@ class TelemetryTile(QFrame):
     def set_value(self, val: str):
         self.lbl_val.setText(str(val))
 
+    def set_unit(self, unit: str):
+        self.lbl_unit.setText(str(unit))
+
+    def set_title(self, title: str):
+        self.lbl_title.setText(str(title).upper())
+
 
 class LiveMiniScopeWidget(QWidget):
     """
@@ -851,7 +857,8 @@ class TBICalibrationWidget(QWidget):
             self.poll_timer.stop()
             return
         try:
-            fields = self.engine.read_measuring_group(self.active_group)
+            # Em KW1281, deve-se manter o comando 0x28 (run_basic_settings) durante todo o ciclo TBA!
+            fields = self.engine.run_basic_settings(self.active_group)
             self.table_tbi_live.setRowCount(len(fields))
             for r, f in enumerate(fields):
                 self.table_tbi_live.setItem(r, 0, QTableWidgetItem(f.get("name", f"Campo {r+1}")))
@@ -945,6 +952,12 @@ class OpenVAGMainWindow(QMainWindow):
         self.setStyleSheet(MOTORSPORT_STYLE)
 
         self.engine: Optional[KW1281Engine] = None
+        self.cockpit_worker: Optional[ConnectionWorker] = None
+        self.cockpit_poll_timer = QTimer(self)
+        self.cockpit_poll_timer.timeout.connect(self._poll_cockpit_live)
+        self.cockpit_group_cycle = [1, 2, 3]
+        self.cockpit_cycle_idx = 0
+
         self.dtc_db = DTCDatabase()
         self.logger = TelemetryLogger()
         self.autoscan_mgr = AutoScanManager()
@@ -958,7 +971,7 @@ class OpenVAGMainWindow(QMainWindow):
         # Watchdog de detecção automática Hotplug de portas USB / KKL
         self.hotplug_timer = QTimer(self)
         self.hotplug_timer.timeout.connect(self.check_usb_hotplug)
-        self.hotplug_timer.start(800)
+        self.hotplug_timer.start(1200)
 
     def init_ui(self):
         central_widget = QWidget()
@@ -1077,10 +1090,18 @@ class OpenVAGMainWindow(QMainWindow):
                     if idx >= 0:
                         self.port_combo.setCurrentIndex(idx)
 
-                self.status_badge.setText(f"🟢 KKL ONLINE ({port_name})")
-                self.status_badge.setStyleSheet("background-color: #007a3d; border: 1px solid #00e676; color: #ffffff; padding: 5px 12px; border-radius: 2px; font-weight: 800; font-size: 11px;")
-                self.banner_hotplug.setText(f"🔌 <b>Cabo VAG-COM KKL conectado na porta {port_name}!</b> ({desc}) Barramento pronto.")
-                self.banner_hotplug.setStyleSheet("background-color: #101218; border: 1px solid #232733; border-left: 3px solid #00e676; padding: 7px 12px; border-radius: 2px; color: #ffffff; font-weight: 600;")
+                if self.engine and self.engine.connected:
+                    pn = self.engine.ecu_info.get("part_number", "ECU")
+                    self.status_badge.setText(f"🟢 ECU ATIVA ({pn})")
+                    self.status_badge.setStyleSheet("background-color: #007a3d; border: 1px solid #00e676; color: #ffffff; padding: 5px 12px; border-radius: 2px; font-weight: 800; font-size: 11px;")
+                else:
+                    self.status_badge.setText(f"🟡 KKL PRONTO ({port_name})")
+                    self.status_badge.setStyleSheet("background-color: #1f2937; border: 1px solid #ffb800; color: #ffb800; padding: 5px 12px; border-radius: 2px; font-weight: 800; font-size: 11px;")
+                    self.banner_hotplug.setText(
+                        f"🔌 <b>Cabo KKL detectado na porta {port_name}!</b> ({desc}) — "
+                        f"Clique em <b>ATIVAR TELEMETRIA NO COCKPIT</b> ou <b>CONECTAR À INJEÇÃO (01)</b> para iniciar leitura da ECU."
+                    )
+                    self.banner_hotplug.setStyleSheet("background-color: #101218; border: 1px solid #232733; border-left: 3px solid #ffb800; padding: 7px 12px; border-radius: 2px; color: #ffffff; font-weight: 600;")
                 self.last_detected_port = port_name
             else:
                 self.status_badge.setText("⚪ USB DESCONECTADO")
@@ -1095,14 +1116,31 @@ class OpenVAGMainWindow(QMainWindow):
 
         # 1. MOSTRADORES DIGITAIS ESTILO COCKPIT DE ALTA PERFORMANCE
         dash_group = QGroupBox("Cockpit de Instrumentação em Tempo Real")
-        dash_layout = QGridLayout(dash_group)
+        dash_outer = QVBoxLayout(dash_group)
+        dash_outer.setSpacing(8)
+
+        cockpit_bar = QHBoxLayout()
+        self.lbl_cockpit_ecu = QLabel("⚪ SESSÃO KW1281 INATIVA — Clique ao lado para ler os sensores do motor em tempo real neste painel")
+        self.lbl_cockpit_ecu.setStyleSheet("color: #8f97a6; font-size: 12px; font-weight: 700;")
+        cockpit_bar.addWidget(self.lbl_cockpit_ecu)
+        cockpit_bar.addStretch()
+
+        self.btn_cockpit_live = QPushButton("⚡ ATIVAR TELEMETRIA AO VIVO NO COCKPIT")
+        self.btn_cockpit_live.setMinimumHeight(34)
+        self.btn_cockpit_live.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_cockpit_live.setStyleSheet("background-color: #007a3d; border: 1px solid #00e676; color: #ffffff; font-weight: 900; padding: 6px 14px;")
+        self.btn_cockpit_live.clicked.connect(self.toggle_cockpit_telemetry)
+        cockpit_bar.addWidget(self.btn_cockpit_live)
+        dash_outer.addLayout(cockpit_bar)
+
+        dash_layout = QGridLayout()
         dash_layout.setSpacing(8)
 
         self.tile_rpm = TelemetryTile("ROTAÇÃO DO MOTOR", "--", "RPM", color_accent="#FF2A3B")
-        self.tile_map = TelemetryTile("PRESSÃO DO COLETOR", "--", "mbar", color_accent="#00E5FF")
-        self.tile_lambda = TelemetryTile("SONDA LAMBDA", "--", "λ", color_accent="#00E676")
+        self.tile_map = TelemetryTile("PRESSÃO / CARGA COLETOR", "--", "mbar", color_accent="#00E5FF")
+        self.tile_lambda = TelemetryTile("SONDA LAMBDA", "--", "V", color_accent="#00E676")
         self.tile_ect = TelemetryTile("TEMP. ARREFECIMENTO", "--", "°C", color_accent="#FFB800")
-        self.tile_tps = TelemetryTile("POSIÇÃO BORBOLETA", "--", "%", color_accent="#FF2A3B")
+        self.tile_tps = TelemetryTile("POSIÇÃO BORBOLETA", "--", "°", color_accent="#FF2A3B")
         self.tile_bat = TelemetryTile("TENSÃO DA BATERIA", "--", "V", color_accent="#00E5FF")
 
         dash_layout.addWidget(self.tile_rpm, 0, 0)
@@ -1112,10 +1150,11 @@ class OpenVAGMainWindow(QMainWindow):
         dash_layout.addWidget(self.tile_tps, 1, 1)
         dash_layout.addWidget(self.tile_bat, 1, 2)
 
+        dash_outer.addLayout(dash_layout)
         layout.addWidget(dash_group)
 
         # 2. BOTÃO HERO DE ACESSO RÁPIDO RACING
-        btn_engine_hero = QPushButton("🏁 CONECTAR À INJEÇÃO ELETRÔNICA (01 - ENGINE)")
+        btn_engine_hero = QPushButton("🏁 ABRIR CENTRAL DA INJEÇÃO ELETRÔNICA (01 - ENGINE: FALHAS, GRÁFICO & AJUSTES)")
         btn_engine_hero.setMinimumHeight(56)
         btn_engine_hero.setStyleSheet("""
             QPushButton {
@@ -1328,7 +1367,170 @@ class OpenVAGMainWindow(QMainWindow):
         except ValueError:
             QMessageBox.warning(self, "Endereço Inválido", "Digite um valor hexadecimal válido (ex: 01, 03, 17).")
 
+    def toggle_cockpit_telemetry(self):
+        if self.engine and self.engine.connected:
+            self.stop_cockpit_telemetry()
+            return
+
+        port_val = self.port_combo.currentData()
+        if not port_val or port_val == "NONE":
+            QMessageBox.warning(
+                self, "Cabo Desconectado",
+                "Nenhum cabo KKL detectado na porta USB.\nConecte o cabo USB e ligue a chave/motor do veículo."
+            )
+            return
+
+        is_mock = str(port_val).startswith("MOCK")
+        mock_ecu_type = "MARELLI_1AVP" if port_val == "MOCK_1AVP" else "BOSCH_MP90"
+        pn_hint = "030-906-032-CP" if mock_ecu_type == "MARELLI_1AVP" else "377-906-021"
+
+        try:
+            if is_mock:
+                eng = KW1281Engine(mock_mode=True, part_number_hint=pn_hint, mock_ecu_type=mock_ecu_type)
+            else:
+                ser = KLineSerialInterface(port=port_val, baudrate=9600)
+                ser.open()
+                eng = KW1281Engine(serial_interface=ser, mock_mode=False, part_number_hint=pn_hint)
+        except Exception as e:
+            QMessageBox.critical(self, "Erro na Porta Serial", f"Não foi possível abrir {port_val}:\n{e}")
+            return
+
+        self.engine = eng
+        self.btn_cockpit_live.setEnabled(False)
+        self.btn_cockpit_live.setText("⏳ SINCRONIZANDO 5-BAUD...")
+        self.lbl_cockpit_ecu.setText(f"🔄 Executando 5-Baud Slow Init na porta {port_val} (aguarde ~2s)...")
+        self.lbl_cockpit_ecu.setStyleSheet("color: #ffb800; font-size: 12px; font-weight: 800;")
+
+        self.cockpit_worker = ConnectionWorker(eng, 0x01)
+        self.cockpit_worker.connection_success.connect(self._on_cockpit_connected)
+        self.cockpit_worker.connection_failed.connect(self._on_cockpit_failed)
+        self.cockpit_worker.start()
+
+    def _on_cockpit_connected(self, info: dict, detected: dict):
+        pn = info.get("part_number", "ECU")
+        brand = detected.get("brand", "VAG")
+        model = detected.get("model", "")
+        family = detected.get("family", "")
+
+        if family == "BOSCH_MP90":
+            self.tile_map.set_title("CARGA DO MOTOR (COLETOR)")
+            self.tile_map.set_unit("ms")
+            self.tile_tps.set_title("ÂNGULO BORBOLETA (TPS)")
+            self.tile_tps.set_unit("°")
+            self.cockpit_group_cycle = [1, 2, 3]
+        else:
+            self.tile_map.set_title("PRESSÃO DO COLETOR (MAP)")
+            self.tile_map.set_unit("mbar")
+            self.tile_tps.set_title("POSIÇÃO BORBOLETA")
+            self.tile_tps.set_unit("%")
+            self.cockpit_group_cycle = [1, 2]
+
+        self.tbi_widget.engine = self.engine
+        self.tbi_widget.apply_auto_detected_ecu()
+
+        self.btn_cockpit_live.setEnabled(True)
+        self.btn_cockpit_live.setText("⏹ ENCERRAR TELEMETRIA COCKPIT")
+        self.btn_cockpit_live.setStyleSheet("background-color: #8b0000; border: 1px solid #ff2a3b; color: #ffffff; font-weight: 900; padding: 6px 14px;")
+
+        self.lbl_cockpit_ecu.setText(f"🟢 AO VIVO: {brand.upper()} {model.upper()} — Part Number: {pn} | {info.get('component', '')}")
+        self.lbl_cockpit_ecu.setStyleSheet("color: #00e676; font-size: 12px; font-weight: 800;")
+
+        self.status_badge.setText(f"🟢 ECU ATIVA ({pn})")
+        self.status_badge.setStyleSheet("background-color: #007a3d; border: 1px solid #00e676; color: #ffffff; padding: 5px 12px; border-radius: 2px; font-weight: 800; font-size: 11px;")
+        self.banner_hotplug.setText(f"🏁 <b>Telemetria KW1281 Ativa!</b> Conectado à central <b>{pn} ({brand} {model})</b> em tempo real.")
+        self.banner_hotplug.setStyleSheet("background-color: #101218; border: 1px solid #232733; border-left: 3px solid #00e676; padding: 7px 12px; border-radius: 2px; color: #ffffff; font-weight: 600;")
+
+        self.cockpit_cycle_idx = 0
+        self._poll_cockpit_live()
+        self.cockpit_poll_timer.start(320)
+
+    def _on_cockpit_failed(self, err_msg: str):
+        if self.engine and self.engine.ser:
+            try:
+                self.engine.ser.close()
+            except Exception:
+                pass
+        self.engine = None
+        self.btn_cockpit_live.setEnabled(True)
+        self.btn_cockpit_live.setText("⚡ ATIVAR TELEMETRIA AO VIVO NO COCKPIT")
+        self.btn_cockpit_live.setStyleSheet("background-color: #007a3d; border: 1px solid #00e676; color: #ffffff; font-weight: 900; padding: 6px 14px;")
+        self.lbl_cockpit_ecu.setText(f"❌ Falha ao conectar na ECU: {err_msg}")
+        self.lbl_cockpit_ecu.setStyleSheet("color: #ff2a3b; font-size: 12px; font-weight: 700;")
+        QMessageBox.critical(self, "Falha de Comunicação KW1281", f"Não foi possível sincronizar com a ECU:\n\n{err_msg}")
+
+    def _poll_cockpit_live(self):
+        if not self.engine or not self.engine.connected:
+            self.cockpit_poll_timer.stop()
+            return
+        try:
+            grp = self.cockpit_group_cycle[self.cockpit_cycle_idx % len(self.cockpit_group_cycle)]
+            self.cockpit_cycle_idx += 1
+            fields = self.engine.read_measuring_group(grp)
+            self.update_tiles_from_fields(grp, fields)
+        except Exception as e:
+            self.lbl_cockpit_ecu.setText(f"⚠️ Perda de comunicação na Linha K: {e}")
+            self.stop_cockpit_telemetry()
+
+    def update_tiles_from_fields(self, group: int, fields: List[Dict[str, Any]]):
+        for idx, f in enumerate(fields):
+            name = (f.get("name") or "").upper()
+            unit = f.get("unit") or ""
+            val = f.get("value")
+            if val is None:
+                continue
+
+            if unit == "RPM" or "ROTAÇÃO" in name:
+                self.tile_rpm.set_value(f"{int(round(float(val)))}" if isinstance(val, (int, float)) else str(val))
+                self.tile_rpm.set_unit("RPM")
+            elif "ARREFECIMENTO" in name or "ECT" in name or "TEMP. MOTOR" in name or (group == 1 and idx == 1 and unit == "°C"):
+                self.tile_ect.set_value(f"{float(val):.1f}" if isinstance(val, (int, float)) else str(val))
+                self.tile_ect.set_unit("°C")
+            elif "SONDA" in name or (group == 1 and idx == 2 and unit in ("V", "λ")):
+                self.tile_lambda.set_value(f"{float(val):.3f}" if isinstance(val, (int, float)) else str(val))
+                self.tile_lambda.set_unit(unit or "V")
+            elif "BATERIA" in name or (group == 2 and idx == 2 and unit == "V"):
+                self.tile_bat.set_value(f"{float(val):.2f}" if isinstance(val, (int, float)) else str(val))
+                self.tile_bat.set_unit("V")
+            elif "MAP" in name or unit == "mbar":
+                self.tile_map.set_title("PRESSÃO COLETOR (MAP)")
+                self.tile_map.set_value(f"{int(round(float(val)))}" if isinstance(val, (int, float)) else str(val))
+                self.tile_map.set_unit("mbar")
+            elif "CARGA DO MOTOR" in name or (group == 3 and idx == 1 and unit == "ms"):
+                self.tile_map.set_title("CARGA DO MOTOR (tL)")
+                self.tile_map.set_value(f"{float(val):.2f}" if isinstance(val, (int, float)) else str(val))
+                self.tile_map.set_unit("ms")
+            elif "BORBOLETA" in name or "TPS" in name or (group == 3 and idx == 2 and unit in ("°", "%")):
+                self.tile_tps.set_value(f"{float(val):.1f}" if isinstance(val, (int, float)) else str(val))
+                self.tile_tps.set_unit(unit)
+
+    def stop_cockpit_telemetry(self):
+        if self.cockpit_poll_timer.isActive():
+            self.cockpit_poll_timer.stop()
+        if self.engine:
+            try:
+                self.engine.disconnect()
+            except Exception:
+                pass
+            self.engine = None
+        if self.tbi_widget.engine and not self.tbi_widget.owned_engine:
+            self.tbi_widget.engine = None
+
+        self.btn_cockpit_live.setEnabled(True)
+        self.btn_cockpit_live.setText("⚡ ATIVAR TELEMETRIA AO VIVO NO COCKPIT")
+        self.btn_cockpit_live.setStyleSheet("background-color: #007a3d; border: 1px solid #00e676; color: #ffffff; font-weight: 900; padding: 6px 14px;")
+        self.lbl_cockpit_ecu.setText("⚪ SESSÃO KW1281 ENCERRADA — Pronto para reconectar")
+        self.lbl_cockpit_ecu.setStyleSheet("color: #8f97a6; font-size: 12px; font-weight: 700;")
+        self.check_usb_hotplug(initial=True)
+
+    def closeEvent(self, event):
+        self.stop_cockpit_telemetry()
+        event.accept()
+
     def run_autoscan(self):
+        if self.engine and self.engine.connected:
+            self.stop_cockpit_telemetry()
+            time.sleep(0.4)
+
         chassis_code = self.combo_chassis.currentData()
         profile = self.autoscan_mgr.chassis_profiles.get(chassis_code)
         if not profile:
@@ -1376,11 +1578,31 @@ class OpenVAGMainWindow(QMainWindow):
             )
             return
 
+        shared_eng = None
+        if self.engine and self.engine.connected:
+            if address == self.engine.current_address:
+                # Pausa o timer do cockpit e compartilha a sessão já aberta instantaneamente!
+                self.cockpit_poll_timer.stop()
+                shared_eng = self.engine
+                self.engine = None
+            else:
+                self.stop_cockpit_telemetry()
+                time.sleep(0.4)
+
         is_mock = str(port_val).startswith("MOCK")
         mock_ecu_type = "MARELLI_1AVP" if port_val == "MOCK_1AVP" else "BOSCH_MP90"
 
-        dlg = ControllerDialog(address=address, port=port_val, is_mock=is_mock, mock_ecu_type=mock_ecu_type, parent=self)
+        dlg = ControllerDialog(
+            address=address,
+            port=port_val,
+            is_mock=is_mock,
+            mock_ecu_type=mock_ecu_type,
+            existing_engine=shared_eng,
+            on_live_fields=self.update_tiles_from_fields if address == 0x01 else None,
+            parent=self
+        )
         dlg.exec()
+        self.stop_cockpit_telemetry()
 
     def open_airbag_controller(self):
         res = QMessageBox.warning(
@@ -1401,13 +1623,15 @@ class ControllerDialog(QDialog):
     Tela principal de diagnóstico de módulo (Controller Screen) no visual Motorsport Dark.
     """
 
-    def __init__(self, address: int, port: str, is_mock: bool = False, mock_ecu_type: str = "BOSCH_MP90", parent=None):
+    def __init__(self, address: int, port: str, is_mock: bool = False, mock_ecu_type: str = "BOSCH_MP90", existing_engine: Optional[KW1281Engine] = None, on_live_fields=None, parent=None):
         super().__init__(parent)
         self.address = address
         self.port = port
         self.is_mock = is_mock
         self.mock_ecu_type = mock_ecu_type
-        self.engine: Optional[KW1281Engine] = None
+        self.engine: Optional[KW1281Engine] = existing_engine
+        self.on_live_fields = on_live_fields
+        self.conn_worker: Optional[ConnectionWorker] = None
         self.dtc_db = DTCDatabase()
 
         self.setWindowTitle(f"MÓDULO 0x{address:02X} — {MODULE_NAMES.get(address, 'Controlador').upper()}")
@@ -1427,7 +1651,7 @@ class ControllerDialog(QDialog):
         self.csv_filepath = ""
 
         self.init_ui()
-        self.start_connection()
+        QTimer.singleShot(50, self.start_connection)
 
     def init_ui(self):
         layout = QVBoxLayout(self)
@@ -1563,50 +1787,70 @@ class ControllerDialog(QDialog):
         self.scope.update()
 
     def start_connection(self):
-        pn_hint = "030-906-032-CP" if self.mock_ecu_type == "MARELLI_1AVP" else "1HS-908-258"
-        if self.is_mock:
-            self.engine = KW1281Engine(mock_mode=True, part_number_hint=pn_hint, mock_ecu_type=self.mock_ecu_type)
-        else:
-            ser = KLineSerialInterface(port=self.port)
-            ser.open()
-            self.engine = KW1281Engine(serial_interface=ser, mock_mode=False, part_number_hint="1HS-908-258")
+        if self.engine and self.engine.connected:
+            self._apply_connected_ecu(self.engine.ecu_info, self.engine.identify_ecu_system())
+            return
 
+        pn_hint = "030-906-032-CP" if self.mock_ecu_type == "MARELLI_1AVP" else "377-906-021"
         try:
-            self.engine.connect(self.address)
-            info = self.engine.ecu_info
-            detected = self.engine.identify_ecu_system()
-            family = detected.get("family", "")
-            brand = detected.get("brand", "VAG")
-            model = detected.get("model", "ECU")
-            throttle = detected.get("throttle_type", "")
-
-            self.lbl_part_number.setText(f"PART NUMBER: {info.get('part_number', '030 906 027 AA')}")
-            self.lbl_component.setText(f"🚗 {brand.upper()} {model.upper()}  |  {info.get('component', '')}")
-            self.lbl_coding.setText(f"ARQUITETURA: {throttle}  |  CODING: {info.get('coding', '00000')}  |  WSC: {info.get('wsc', 'WSC 00000')}")
-
-            if family == "BOSCH_MP90":
-                self.btn_tba.setText("🎯 CALIBRAR BORBOLETA (GRUPO 098)")
-                self.btn_tba.setStyleSheet("background-color: #ffb800; color: black; font-weight: 900;")
-                self.btn_04.setText("04 — AJUSTE BÁSICO GERAL")
-            elif family == "MARELLI_1AVP":
-                self.btn_tba.setText("🎯 RESET MARCHA LENTA (CANAL 00)")
-                self.btn_tba.setStyleSheet("background-color: #ff2a3b; color: white; font-weight: 900;")
-                self.btn_04.setText("04 — TRAVAR PONTO 9.0° APMS (GRUPO 001)")
-            elif family == "BOSCH_ME7":
-                self.btn_tba.setText("🎯 CALIBRAR E-GAS (GRUPO 060)")
-                self.btn_tba.setStyleSheet("background-color: #00e676; color: black; font-weight: 900;")
-                self.btn_04.setText("04 — AJUSTE BÁSICO GERAL")
-
-            self.keepalive_timer.start(350)
-
+            if self.is_mock:
+                self.engine = KW1281Engine(mock_mode=True, part_number_hint=pn_hint, mock_ecu_type=self.mock_ecu_type)
+            else:
+                ser = KLineSerialInterface(port=self.port, baudrate=9600)
+                ser.open()
+                self.engine = KW1281Engine(serial_interface=ser, mock_mode=False, part_number_hint=pn_hint)
         except Exception as e:
-            QMessageBox.critical(self, "Falha de Conexão", f"Não foi possível conectar ao módulo 0x{self.address:02X}:\n{e}")
+            QMessageBox.critical(self, "Falha na Porta Serial", f"Não foi possível abrir {self.port}:\n{e}")
             self.reject()
+            return
+
+        self.conn_worker = ConnectionWorker(self.engine, self.address)
+        self.conn_worker.connection_success.connect(self._apply_connected_ecu)
+        self.conn_worker.connection_failed.connect(self._on_conn_failed)
+        self.conn_worker.start()
+
+    def _apply_connected_ecu(self, info: dict, detected: dict):
+        family = detected.get("family", "")
+        brand = detected.get("brand", "VAG")
+        model = detected.get("model", "ECU")
+        throttle = detected.get("throttle_type", "")
+
+        self.lbl_part_number.setText(f"PART NUMBER: {info.get('part_number', '030 906 027 AA')}")
+        self.lbl_component.setText(f"🚗 {brand.upper()} {model.upper()}  |  {info.get('component', '')}")
+        self.lbl_coding.setText(f"ARQUITETURA: {throttle}  |  CODING: {info.get('coding', '00000')}  |  EXTRA: {info.get('wsc', '')}")
+
+        if family == "BOSCH_MP90":
+            self.btn_tba.setText("🎯 CALIBRAR BORBOLETA (GRUPO 098)")
+            self.btn_tba.setStyleSheet("background-color: #ffb800; color: black; font-weight: 900;")
+            self.btn_04.setText("04 — AJUSTE BÁSICO GERAL")
+        elif family == "MARELLI_1AVP":
+            self.btn_tba.setText("🎯 RESET MARCHA LENTA (CANAL 00)")
+            self.btn_tba.setStyleSheet("background-color: #ff2a3b; color: white; font-weight: 900;")
+            self.btn_04.setText("04 — TRAVAR PONTO 9.0° APMS (GRUPO 001)")
+        elif family == "BOSCH_ME7":
+            self.btn_tba.setText("🎯 CALIBRAR E-GAS (GRUPO 060)")
+            self.btn_tba.setStyleSheet("background-color: #00e676; color: black; font-weight: 900;")
+            self.btn_04.setText("04 — AJUSTE BÁSICO GERAL")
+
+        self.keepalive_timer.start(850)
+        # Inicia leitura ao vivo automaticamente ao abrir o módulo do motor!
+        if self.address == 0x01 and not self.measuring_timer.isActive():
+            self.toggle_measuring()
+
+    def _on_conn_failed(self, err: str):
+        if self.engine and self.engine.ser:
+            try:
+                self.engine.ser.close()
+            except Exception:
+                pass
+        self.engine = None
+        QMessageBox.critical(self, "Falha de Conexão", f"Não foi possível conectar ao módulo 0x{self.address:02X}:\n\n{err}")
+        self.reject()
 
     def _send_keepalive(self):
         if self.engine and self.engine.connected and not self.measuring_timer.isActive():
             try:
-                self.engine.send_ack()
+                self.engine.keep_alive()
             except Exception:
                 pass
 
@@ -1615,7 +1859,8 @@ class ControllerDialog(QDialog):
             self.measuring_timer.stop()
             self.btn_toggle_measuring.setText("▶ INICIAR LEITURA")
         else:
-            self.measuring_timer.start(400)
+            self.poll_measuring_blocks()
+            self.measuring_timer.start(420)
             self.btn_toggle_measuring.setText("⏸ PAUSAR LEITURA")
 
     def poll_measuring_blocks(self):
@@ -1623,7 +1868,24 @@ class ControllerDialog(QDialog):
             return
 
         group = self.spin_group.value()
-        fields = self.engine.read_measuring_group(group)
+        try:
+            fields = self.engine.read_measuring_group(group)
+        except Exception:
+            return
+
+        if not fields:
+            self.table_live.setRowCount(1)
+            self.table_live.setItem(0, 0, QTableWidgetItem(f"Grupo {group:03d}"))
+            self.table_live.setItem(0, 1, QTableWidgetItem("Não disponível nesta ECU"))
+            self.table_live.setItem(0, 2, QTableWidgetItem("-"))
+            self.table_live.setItem(0, 3, QTableWidgetItem("Tente os grupos 000 a 009 ou 098"))
+            return
+
+        if self.on_live_fields:
+            try:
+                self.on_live_fields(group, fields)
+            except Exception:
+                pass
 
         self.table_live.setRowCount(len(fields))
         scope_values = []
@@ -1745,7 +2007,16 @@ class ControllerDialog(QDialog):
         event.accept()
 
     def view_dtcs(self):
-        dtcs = self.engine.read_dtcs()
+        was_measuring = self.measuring_timer.isActive()
+        if was_measuring:
+            self.measuring_timer.stop()
+
+        try:
+            dtcs = self.engine.read_dtcs()
+        finally:
+            if was_measuring:
+                self.measuring_timer.start(420)
+
         if not dtcs:
             QMessageBox.information(self, "Códigos de Avaria", "Nenhum código de avaria encontrado na ECU!")
             return
@@ -1753,8 +2024,10 @@ class ControllerDialog(QDialog):
         msg = f"<b>{len(dtcs)} Avaria(s) Detectada(s):</b><br><br>"
         for d in dtcs:
             code = d["code"]
+            st_byte = d.get("status_byte", 0)
+            st_label = "Intermitente / Esporádica" if (st_byte & 0x80) else "Ativa / Estática"
             info = self.dtc_db.lookup(code)
-            msg += f"• <b>{code}</b> ({info.get('obd_code')}): {info.get('component')}<br>"
+            msg += f"• <b>{code}</b> ({info.get('obd_code')}) [{st_label}]: {info.get('component')}<br>"
             msg += f"&nbsp;&nbsp;<i>Sintoma: {', '.join(info.get('symptoms', ['-'])[:2])}</i><br><br>"
 
         res = QMessageBox.question(self, "Avarias Encontradas", msg + "<br>Deseja apagar a memória de falhas (05 - Clear Codes)?")
@@ -1794,8 +2067,15 @@ class ControllerDialog(QDialog):
             self.open_tbi_calibration()
 
     def open_tbi_calibration(self):
-        dlg = TBICalibrationDialog(engine=self.engine, parent=self)
-        dlg.exec()
+        was_measuring = self.measuring_timer.isActive()
+        if was_measuring:
+            self.measuring_timer.stop()
+        try:
+            dlg = TBICalibrationDialog(engine=self.engine, parent=self)
+            dlg.exec()
+        finally:
+            if was_measuring and self.engine and self.engine.connected:
+                self.measuring_timer.start(420)
 
     def run_output_tests(self):
         res = QMessageBox.warning(

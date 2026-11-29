@@ -355,6 +355,23 @@
     ],
     "mechanical_fix": "Descarbonizar engrenagens plásticas do motor de marcha lenta integrado ou substituir o corpo de borboleta completo caso a trilha resistiva interna esteja gasta."
   },
+  "01087": {
+    "vag_code": "01087",
+    "obd_code": "P1522",
+    "component": "Ajuste Básico Não Realizado (Alinhamento de Borboleta TBA - Grupo 098)",
+    "description": "A central Bosch Motronic MP 9.0 perdeu ou ainda não concluiu o aprendizado dos batentes do corpo de borboleta (G69/G88).",
+    "symptoms": [
+      "Marcha lenta oscilando ou levemente acelerada após desligar a bateria ou limpar o TBI",
+      "Queda brusca de rotação ao pisar na embreagem em desacelerações",
+      "Campo 4 do Grupo 098 exibe ERROR / Sem Ajuste Básico (0x5A)"
+    ],
+    "multimeter_test": [
+      "1. Confirmar motor aquecido (> 80°C), chave ligada com MOTOR DESLIGADO e bateria > 11.5V.",
+      "2. Verificar se o cabo do acelerador possui pequena folga livre e não mantém a borboleta enforcada (Grupo 003 Campo 3 entre 3° e 7°).",
+      "3. Verificar se não há falhas ativas de G62 (00522) ou G88 (00670) impedindo o ajuste básico."
+    ],
+    "mechanical_fix": "Com chave ligada e MOTOR DESLIGADO (sem pisar no acelerador), executar a Calibração de Borboleta no Grupo 098 pelo OpenVAG aguardar 15 segundos até o status mudar para ADP. OK / I.O., e depois apagar os DTCs."
+  },
   "01165": {
     "vag_code": "01165",
     "obd_code": "P1559",

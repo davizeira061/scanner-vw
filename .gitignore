@@ -26,9 +26,13 @@ env/
 venv/
 ENV/
 
-# Configurações de IDEs
+# Configurações de IDEs e Builds Embarcados/Android
 .vscode/
 .idea/
+.gradle/
+.pio/
+local.properties
+*.apk
 *.suo
 *.user
 *.userosscache

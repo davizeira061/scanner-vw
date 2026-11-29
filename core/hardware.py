@@ -5,8 +5,27 @@ e simulação completa para testes (MockSerial).
 """
 
 import time
+import ctypes
 import logging
 from typing import List, Optional, Tuple, Dict, Any
+
+try:
+    _winmm = ctypes.windll.winmm
+except Exception:
+    _winmm = None
+
+
+def _precise_sleep(duration: float) -> None:
+    """Temporização de alta precisão no Windows para pulsos ISO 9141 (5 baud / 200ms)."""
+    if duration <= 0:
+        return
+    t_end = time.perf_counter() + duration
+    while True:
+        rem = t_end - time.perf_counter()
+        if rem <= 0:
+            break
+        if rem > 0.004:
+            time.sleep(0.001)
 
 try:
     import serial
@@ -91,8 +110,14 @@ class KLineSerialInterface:
                 timeout=self.timeout,
                 write_timeout=self.timeout
             )
+            try:
+                self.ser.dtr = False
+                self.ser.rts = False
+            except Exception:
+                pass
             self.is_open = True
             self.echo_mismatch_count = 0
+            time.sleep(0.05)
             self.purge()
             logger.info("Porta serial %s aberta com sucesso a %d bps.", self.port, self.baudrate)
             return True
@@ -124,43 +149,63 @@ class KLineSerialInterface:
     def send_5baud_slow_init(self, address: int = 0x01) -> bool:
         """
         Gera a inicialização lenta a 5 bauds (200ms por bit) utilizando bit-banging
-        através da Break Condition no pino Tx.
-        Garante que a linha K nunca seja mantida em nível lógico baixo (break) mesmo em caso de erro.
+        através da Break Condition no pino Tx com temporização precisa de 1ms.
+        Limpa os bytes 0x00 gerados pelo break logo no início do stop bit para não perder o 0x55 da ECU.
         """
         if not self.ser or not self.ser.is_open:
             raise RuntimeError("Porta serial fechada.")
 
-        logger.info("Disparando 5-baud Slow Init no endereço 0x%02X...", address)
-        self.purge()
+        logger.info("Disparando 5-baud Slow Init no endereço 0x%02X (%d bps)...", address, self.baudrate)
+        self.set_baudrate(self.baudrate)
+        try:
+            self.ser.dtr = False
+            self.ser.rts = False
+        except Exception:
+            pass
 
-        bit_duration = 0.200  # 200 ms por bit
-
-        data_bits = [(address >> i) & 1 for i in range(7)]
-        # ISO 9141-2: Paridade estritamente ÍMPAR (Odd Parity: sum(data_bits) + parity deve ser ímpar)
-        parity = 1 - (sum(data_bits) % 2)
-
-        frame = [0] + data_bits + [parity, 1]
+        if _winmm is not None:
+            try:
+                _winmm.timeBeginPeriod(1)
+            except Exception:
+                pass
 
         try:
-            for bit in frame:
-                if bit == 0:
-                    self.ser.break_condition = True
-                else:
-                    self.ser.break_condition = False
-                time.sleep(bit_duration)
-        finally:
-            # Trava de segurança: NUNCA deixa a linha em break condition
+            # Tempo livre de barramento W5 (>= 300ms antes do start bit)
             self.ser.break_condition = False
+            _precise_sleep(0.350)
+            self.purge()
 
-        time.sleep(0.050)
+            bit_duration = 0.200  # Exatos 200.0 ms por bit (5 baud)
+            data_bits = [(address >> i) & 1 for i in range(7)]
+            # ISO 9141-2: Paridade estritamente ÍMPAR (Odd Parity)
+            parity = 1 - (sum(data_bits) % 2)
 
-        self.set_baudrate(self.baudrate)
-        self.purge()
+            # Envia Start Bit (0) + 7 bits de endereço + Paridade (9 bits)
+            frame_9bits = [0] + data_bits + [parity]
+            for bit in frame_9bits:
+                self.ser.break_condition = (bit == 0)
+                _precise_sleep(bit_duration)
+
+            # Stop Bit (nível alto = break False): limpa eco de break nos primeiros 20ms
+            # deixando 180ms do stop bit livres para capturar o 0x55 da ECU sem perda!
+            self.ser.break_condition = False
+            _precise_sleep(0.020)
+            self.purge()
+        finally:
+            self.ser.break_condition = False
+            if _winmm is not None:
+                try:
+                    _winmm.timeEndPeriod(1)
+                except Exception:
+                    pass
+
         return True
 
     def write_byte(self, b: int) -> None:
         if not self.ser or not self.ser.is_open:
             raise RuntimeError("Porta serial fechada.")
+        # Intervalo mínimo entre caracteres (CInt ~2-3ms) exigido por ECUs Bosch MP9.0 / Marelli
+        _precise_sleep(0.0025)
         data = bytes([b & 0xFF])
         self.ser.write(data)
         self.ser.flush()

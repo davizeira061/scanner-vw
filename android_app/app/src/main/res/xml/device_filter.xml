@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- WCH CH340 / CH341 (Cabo VAG KKL 409.1 Azul Padrão) -->
+    <usb-device vendor-id="6790" product-id="29987" />
+    <usb-device vendor-id="6790" product-id="21795" />
+    <usb-device vendor-id="6790" />
+
+    <!-- FTDI FT232R / FT232BM (Cabos VAG KKL / VCDS-Lite FTDI) -->
+    <usb-device vendor-id="1027" product-id="24577" />
+    <usb-device vendor-id="1027" />
+
+    <!-- Silicon Labs CP210x -->
+    <usb-device vendor-id="4292" />
+</resources>

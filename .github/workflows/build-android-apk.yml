@@ -1,0 +1,61 @@
+name: Build OpenVAG Android OTG APK
+
+on:
+  push:
+    paths:
+      - "android_app/**"
+      - ".github/workflows/build-android-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Compilar OpenVAG-Mobile-OTG.apk
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Configurar Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Compilar APK Release Assinado (Pronto para Instalar no Android)
+        working-directory: android_app
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Preparar arquivo OpenVAG-Mobile-OTG.apk
+        run: |
+          cp android_app/app/build/outputs/apk/release/app-release.apk OpenVAG-Mobile-OTG.apk
+          ls -lh OpenVAG-Mobile-OTG.apk
+
+      - name: Publicar APK nos Artifacts do GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenVAG-Mobile-OTG-APK
+          path: OpenVAG-Mobile-OTG.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publicar APK Direto em GitHub Releases (Download 1-Clique no Celular)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: mobile-latest
+          name: "OpenVAG Mobile OTG v1.2.0 (Android KKL USB)"
+          body: |
+            ### 📱 OpenVAG Mobile OTG — Cockpit & Scanner KW1281 (Android)
+            - **Download Direto no Celular:** Toque em **`OpenVAG-Mobile-OTG.apk`** abaixo para baixar e instalar sem precisar descompactar `.zip`!
+            - **100% Plug-and-Play:** Basta plugar o Cabo VAG KKL (`CH340` / `FTDI`) no adaptador OTG do Android.
+            - **Validado para Bosch Motronic MP 9.0 (`377 906 021 FH`) e Marelli `1AVP`:** Inclui todas as 27 fórmulas VAG, `5-baud 7O1` sem drift USB, Leitor/Limpador de DTCs, Alinhamento TBA Grupo `098`, Grupos Livres (`000`–`099`) e Console Log K-Line ao vivo.
+          files: OpenVAG-Mobile-OTG.apk
+          prerelease: false

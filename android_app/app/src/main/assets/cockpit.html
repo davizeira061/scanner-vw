@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>OpenVAG Mobile — Cockpit KKL</title>
+<style>
+  :root {
+    --bg: #070b11;
+    --panel: #101824;
+    --border: #1e2d42;
+    --cyan: #22d3ee;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --text: #f8fafc;
+    --dim: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+  }
+
+  .topbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    background: #04070b;
+    border-bottom: 1px solid var(--border);
+    gap: 8px;
+  }
+  .ecu-badge {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--red); box-shadow: 0 0 8px var(--red); flex-shrink: 0;
+  }
+  .dot.online { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .dot.demo { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+
+  .top-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .mini-btn {
+    background: #172334; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 10px; font-size: 0.74rem; font-weight: 700;
+  }
+  .mini-btn.active { border-color: var(--amber); color: var(--amber); }
+
+  .shift-wrap {
+    padding: 5px 10px; background: #05080e; border-bottom: 1px solid var(--border);
+  }
+  .shift-track {
+    height: 11px; background: #0f172a; border-radius: 6px; overflow: hidden; border: 1px solid #1e293b;
+  }
+  .shift-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #10b981 0%, #10b981 60%, #f59e0b 82%, #ef4444 100%);
+    transition: width 0.12s linear;
+  }
+
+  .alert-banner {
+    display: none; background: var(--red); color: #fff; text-align: center;
+    padding: 6px 10px; font-weight: 800; font-size: 0.84rem;
+    animation: pulseRed 0.7s infinite alternate;
+  }
+  @keyframes pulseRed { from { opacity: 1.0; } to { opacity: 0.65; } }
+
+  main {
+    flex: 1; padding: 10px; padding-bottom: 60px;
+    display: flex; flex-direction: column; justify-content: center;
+  }
+  .tab-view { display: none; width: 100%; }
+  .tab-view.active { display: block; }
+
+  .cockpit-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px;
+  }
+  @media (orientation: landscape) {
+    .cockpit-grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    main { padding: 7px 10px 54px 10px; }
+  }
+
+  .gauge-card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 11px; padding: 9px 11px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .gauge-card.warn { border-color: var(--amber); }
+  .gauge-card.crit { border-color: var(--red); background: #260c12; }
+
+  .g-label { font-size: 0.7rem; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: 0.04em; }
+  .g-value-row { display: flex; align-items: baseline; gap: 5px; margin: 3px 0; }
+  .g-val { font-size: 2.0rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.05; }
+  @media (orientation: landscape) and (max-height: 430px) {
+    .g-val { font-size: 1.72rem; }
+    .gauge-card { padding: 6px 10px; }
+  }
+  .g-unit { font-size: 0.82rem; color: var(--dim); font-weight: 600; }
+  .g-sub { font-size: 0.72rem; color: var(--dim); font-variant-numeric: tabular-nums; }
+
+  .mix-bar { height: 7px; background: #090e17; border-radius: 4px; overflow: hidden; margin-top: 4px; border: 1px solid #1e293b; }
+  .mix-fill { height: 100%; width: 0%; background: var(--cyan); transition: width 0.15s ease; }
+
+  .dtc-header-bar { display: flex; gap: 8px; margin-bottom: 9px; }
+  .btn-action { flex: 1; padding: 11px; border-radius: 9px; border: none; font-weight: 800; font-size: 0.84rem; }
+  .btn-cyan { background: var(--cyan); color: #04131a; }
+  .btn-red { background: var(--red); color: #fff; }
+  .btn-green { background: var(--green); color: #031a11; width: 100%; margin-top: 9px; }
+
+  .dtc-list { display: flex; flex-direction: column; gap: 8px; }
+  .dtc-card { background: var(--panel); border-left: 4px solid var(--red); border-radius: 8px; padding: 9px 11px; }
+  .dtc-code { font-weight: 800; color: #fca5a5; font-size: 0.92rem; }
+  .dtc-tip { font-size: 0.76rem; color: var(--dim); margin-top: 4px; line-height: 1.35; }
+  .ok-box { background: #082219; border: 1px solid var(--green); color: #6ee7b7; padding: 14px; border-radius: 10px; text-align: center; font-weight: 700; }
+
+  /* Seletor de Grupos (000..099) */
+  .grp-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center; }
+  .chip {
+    background: #172334; color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 10px; font-size: 0.76rem; font-weight: 700;
+  }
+  .chip.sel { background: var(--cyan); color: #04121a; border-color: var(--cyan); }
+
+  /* Console Log K-Line */
+  .log-box {
+    background: #03060a; border: 1px solid var(--border); border-radius: 9px;
+    padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.73rem; color: #a7f3d0; height: 56vh; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-word; user-select: text;
+  }
+
+  .status-strip { font-size: 0.73rem; color: var(--dim); text-align: center; margin-top: 7px; }
+  .bottom-nav {
+    position: fixed; bottom: 0; left: 0; right: 0; height: 48px;
+    background: #04070b; border-top: 1px solid var(--border);
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; padding: 5px 7px; z-index: 20;
+  }
+  .nav-btn {
+    background: var(--panel); color: var(--dim); border: 1px solid var(--border);
+    border-radius: 8px; font-weight: 800; font-size: 0.74rem;
+  }
+  .nav-btn.active { background: var(--cyan); color: #04121a; border-color: var(--cyan); }
+  .nav-btn.has-dtc:not(.active) { background: #3b0d15; color: #fecaca; border-color: var(--red); }
+</style>
+</head>
+<body>
+
+  <div class="topbar">
+    <div class="ecu-badge">
+      <div id="statusDot" class="dot"></div>
+      <span id="ecuTitle">OpenVAG Mobile KKL</span>
+    </div>
+    <div class="top-actions">
+      <button class="mini-btn" onclick="scanUsb()">🔌 OTG</button>
+      <button id="demoBtn" class="mini-btn" onclick="toggleDemo()">🧪 DEMO</button>
+    </div>
+  </div>
+
+  <div class="shift-wrap">
+    <div class="shift-track"><div id="shiftFill" class="shift-fill"></div></div>
+  </div>
+
+  <div id="alertBanner" class="alert-banner"></div>
+
+  <main>
+    <!-- ABA 1: COCKPIT EM TEMPO REAL -->
+    <section id="view-cockpit" class="tab-view active">
+      <div class="cockpit-grid">
+        <div class="gauge-card" id="cardRpm">
+          <div class="g-label">Rotação Motor</div>
+          <div class="g-value-row">
+            <span class="g-val" id="vRpm">---</span>
+            <span class="g-unit">RPM</span>
+          </div>
+          <div class="g-sub" id="subAir">Ar G42: -- °C</div>
+        </div>
+
+        <div class="gauge-card" id="cardTemp">
+          <div class="g-label">Temp. Água (G62)</div>
+          <div class="g-value-row">
+            <span class="g-val" id="vTemp">---</span>
+            <span class="g-unit">°C</span>
+          </div>
+          <div class="g-sub" id="subTemp">Nominal: 80–102 °C</div>
+        </div>
+
+        <div class="gauge-card" id="cardBat">
+          <div class="g-label">Bateria (Linha 30)</div>
+          <div class="g-value-row">
+            <span class="g-val" id="vBat">---</span>
+            <span class="g-unit">V</span>
+          </div>
+          <div class="g-sub">Alternador: 13.4–14.4 V</div>
+        </div>
+
+        <div class="gauge-card">
+          <div class="g-label">Sonda Lambda (G39)</div>
+          <div class="g-value-row">
+            <span class="g-val" id="vLambda">---</span>
+            <span class="g-unit">V</span>
+          </div>
+          <div class="mix-bar"><div id="mixFill" class="mix-fill"></div></div>
+        </div>
+
+        <div class="gauge-card">
+          <div class="g-label">Tempo Injeção</div>
+          <div class="g-value-row">
+            <span class="g-val" id="vInj">---</span>
+            <span class="g-unit">ms</span>
+          </div>
+          <div class="g-sub" id="subBits">Ajuste: --------</div>
+        </div>
+
+        <div class="gauge-card">
+          <div class="g-label">Borboleta TPS (G69)</div>
+          <div class="g-value-row">
+            <span class="g-val" id="vTps">---</span>
+            <span class="g-unit">°</span>
+          </div>
+          <div class="g-sub" id="subLoad">Carga tL: -- ms</div>
+        </div>
+      </div>
+      <div class="status-strip" id="statusText">Aguardando conexão com o cabo KKL via OTG...</div>
+    </section>
+
+    <!-- ABA 2: CÓDIGOS DE FALHA (DTCs) -->
+    <section id="view-dtcs" class="tab-view">
+      <div class="dtc-header-bar">
+        <button class="btn-action btn-cyan" onclick="scanDtcs()">🔍 LER FALHAS (02)</button>
+        <button class="btn-action btn-red" onclick="clearDtcs()">🗑️ LIMPAR (05)</button>
+      </div>
+      <div id="dtcContainer" class="dtc-list">
+        <div class="ok-box">Toque em "LER FALHAS" ou conecte à central.</div>
+      </div>
+      <div class="status-strip" id="statusTextDtc"></div>
+    </section>
+
+    <!-- ABA 3: GRUPOS LIVRES (000..099) & ALINHAMENTO TBI 098 -->
+    <section id="view-tba" class="tab-view">
+      <div class="grp-bar">
+        <button class="chip" onclick="stepGrp(-1)">➖</button>
+        <span id="grpLabel" style="font-weight:800;font-size:0.9rem;min-width:74px;text-align:center;">G098</span>
+        <button class="chip" onclick="stepGrp(1)">➕</button>
+        <button class="chip" onclick="pickGrp(0)">000</button>
+        <button class="chip" onclick="pickGrp(1)">001</button>
+        <button class="chip" onclick="pickGrp(2)">002</button>
+        <button class="chip" onclick="pickGrp(3)">003</button>
+        <button class="chip" onclick="pickGrp(4)">004</button>
+        <button class="chip" onclick="pickGrp(98)">098</button>
+      </div>
+
+      <div id="customFieldsGrid" class="cockpit-grid">
+        <div class="gauge-card"><div class="g-label">Campo 1</div><div class="g-val" style="font-size:1.35rem;">---</div></div>
+        <div class="gauge-card"><div class="g-label">Campo 2</div><div class="g-val" style="font-size:1.35rem;">---</div></div>
+        <div class="gauge-card"><div class="g-label">Campo 3</div><div class="g-val" style="font-size:1.35rem;">---</div></div>
+        <div class="gauge-card"><div class="g-label">Campo 4</div><div class="g-val" style="font-size:1.35rem;">---</div></div>
+      </div>
+
+      <button class="btn-action btn-green" onclick="runTba()">⚙️ CALIBRAR BORBOLETA TBA (GRUPO 098 — 0 RPM)</button>
+      <div class="status-strip" id="statusTextTba"></div>
+    </section>
+
+    <!-- ABA 4: CONSOLE LOG K-LINE EM TEMPO REAL -->
+    <section id="view-log" class="tab-view">
+      <div class="dtc-header-bar">
+        <button class="btn-action btn-cyan" onclick="copyLog()">📋 COPIAR LOG K-LINE</button>
+        <button class="btn-action" style="background:#1e293b;color:#f8fafc;" onclick="scanUsb()">🔄 RECONECTAR</button>
+      </div>
+      <div id="logConsole" class="log-box">Iniciando log de diagnóstico K-Line...</div>
+      <div class="status-strip" id="copyFeedback">Mostra em tempo real o VID/PID USB, 5-baud, 0x55 e KeyBytes da central.</div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav">
+    <button id="tab-cockpit" class="nav-btn active" onclick="switchTab('cockpit')">🏎️ COCKPIT</button>
+    <button id="tab-dtcs" class="nav-btn" onclick="switchTab('dtcs')">⚠️ FALHAS</button>
+    <button id="tab-tba" class="nav-btn" onclick="switchTab('tba')">🔧 GRUPOS/TBI</button>
+    <button id="tab-log" class="nav-btn" onclick="switchTab('log')">📟 LOG</button>
+  </nav>
+
+<script>
+  const hasNative = typeof window.OpenVAGBridge !== "undefined";
+  let currentTab = "cockpit";
+  let lastDtcSignature = "";
+  let lastLogText = "";
+  let selectedGrp = 98;
+
+  function switchTab(tab) {
+    currentTab = tab;
+    document.querySelectorAll(".tab-view").forEach(el => el.classList.remove("active"));
+    document.querySelectorAll(".nav-btn").forEach(el => el.classList.remove("active"));
+    document.getElementById("view-" + tab).classList.add("active");
+    document.getElementById("tab-" + tab).classList.add("active");
+    if (hasNative) window.OpenVAGBridge.setActiveTab(tab);
+  }
+
+  function pickGrp(g) {
+    selectedGrp = Math.max(0, Math.min(99, g));
+    document.getElementById("grpLabel").textContent = "G" + String(selectedGrp).padStart(3, "0");
+    if (hasNative) window.OpenVAGBridge.setCustomGroup(selectedGrp);
+  }
+  function stepGrp(delta) { pickGrp(selectedGrp + delta); }
+
+  function scanUsb() { if (hasNative) window.OpenVAGBridge.requestUsbScan(); }
+  function toggleDemo() { if (hasNative) window.OpenVAGBridge.toggleDemo(); }
+  function scanDtcs() { if (hasNative) window.OpenVAGBridge.scanDtcs(); }
+  function clearDtcs() { if (hasNative) window.OpenVAGBridge.clearDtcs(); }
+  function runTba() { pickGrp(98); if (hasNative) window.OpenVAGBridge.runTba098(); }
+  function copyLog() {
+    if (hasNative && window.OpenVAGBridge.copyLogToClipboard()) {
+      document.getElementById("copyFeedback").textContent = "✅ Log copiado para a área de transferência!";
+    }
+  }
+
+  function renderState(s) {
+    const dot = document.getElementById("statusDot");
+    dot.className = "dot" + (s.connected ? (s.demoMode ? " demo" : " online") : "");
+    document.getElementById("demoBtn").className = "mini-btn" + (s.demoMode ? " active" : "");
+
+    document.getElementById("ecuTitle").textContent = s.connected
+      ? `${s.partNumber} • ${s.ecuFamily}`
+      : (s.usbCablePresent ? `Cabo ${s.usbDeviceName} Pronto` : "OpenVAG KKL OTG");
+
+    const pctRpm = Math.min(100, Math.max(0, (s.rpm / 6200) * 100));
+    document.getElementById("shiftFill").style.width = (s.connected ? pctRpm : 0) + "%";
+
+    const banner = document.getElementById("alertBanner");
+    let alertMsg = "";
+    if (s.connected) {
+      if (s.coolantTempC >= 102) alertMsg = `🚨 SUPERAQUECIMENTO: ÁGUA A ${s.coolantTempC.toFixed(1)} °C!`;
+      else if (s.rpm > 500 && s.batteryVolts > 1 && s.batteryVolts < 12.3) alertMsg = `⚡ ALTERNADOR BAIXO: ${s.batteryVolts.toFixed(2)} V!`;
+      else if (s.g62LimpSuspected) alertMsg = "⚠️ SENSOR G62 EM EMERGÊNCIA (COPIANDO TEMP. AR G42)!";
+    }
+    banner.style.display = alertMsg ? "block" : "none";
+    if (alertMsg) banner.textContent = alertMsg;
+
+    document.getElementById("vRpm").textContent = s.connected ? s.rpm : "---";
+    document.getElementById("subAir").textContent = s.connected ? `Ar G42: ${s.intakeAirTempC.toFixed(1)} °C` : "KW1281 9600 bps";
+
+    document.getElementById("cardTemp").className = "gauge-card" + (s.coolantTempC >= 102 ? " crit" : (s.g62LimpSuspected ? " warn" : ""));
+    document.getElementById("vTemp").textContent = s.connected ? s.coolantTempC.toFixed(1) : "---";
+    document.getElementById("subTemp").textContent = s.g62LimpSuspected ? "MODO EMERGÊNCIA!" : "Nominal: 80–102 °C";
+
+    const lowBat = s.connected && s.rpm > 500 && s.batteryVolts > 1 && s.batteryVolts < 12.5;
+    document.getElementById("cardBat").className = "gauge-card" + (lowBat ? " crit" : "");
+    document.getElementById("vBat").textContent = s.connected ? s.batteryVolts.toFixed(2) : "---";
+
+    document.getElementById("vLambda").textContent = s.connected ? s.lambdaVolts.toFixed(2) : "---";
+    const mixFill = document.getElementById("mixFill");
+    mixFill.style.width = (s.connected ? Math.min(100, Math.max(0, s.lambdaVolts * 100)) : 0) + "%";
+    mixFill.style.background = s.lambdaVolts < 0.30 ? "#f59e0b" : (s.lambdaVolts > 0.65 ? "#10b981" : "#22d3ee");
+
+    document.getElementById("vInj").textContent = s.connected ? s.injTimeMs.toFixed(2) : "---";
+    document.getElementById("subBits").textContent = `Bits: ${s.adjustBits}`;
+
+    document.getElementById("vTps").textContent = s.connected ? s.throttleAngleDeg.toFixed(1) : "---";
+    document.getElementById("subLoad").textContent = s.connected ? `Carga: ${s.engineLoad.toFixed(2)} ${s.loadUnit}` : "G69 / Coletor";
+
+    document.getElementById("statusText").textContent = s.statusMessage;
+    document.getElementById("statusTextDtc").textContent = s.statusMessage;
+    document.getElementById("statusTextTba").textContent = s.statusMessage;
+
+    // Aba DTCs
+    const dtcTabBtn = document.getElementById("tab-dtcs");
+    const dtcs = s.dtcs || [];
+    const sig = `${s.connected}|${dtcs.map(d => d.code + ":" + d.status).join(",")}`;
+    if (dtcs.length > 0) {
+      dtcTabBtn.textContent = `⚠️ (${dtcs.length})`;
+      dtcTabBtn.classList.add("has-dtc");
+      if (sig !== lastDtcSignature) {
+        lastDtcSignature = sig;
+        document.getElementById("dtcContainer").innerHTML = dtcs.map(d => `
+          <div class="dtc-card">
+            <div class="dtc-code">${d.code} — ${d.description} <span style="color:#94a3b8;font-size:0.74rem;">[${d.status}]</span></div>
+            <div class="dtc-tip">🔧 ${d.fixTip}</div>
+          </div>
+        `).join("");
+      }
+    } else {
+      dtcTabBtn.textContent = "⚠️ FALHAS";
+      dtcTabBtn.classList.remove("has-dtc");
+      if (sig !== lastDtcSignature) {
+        lastDtcSignature = sig;
+        document.getElementById("dtcContainer").innerHTML = s.connected
+          ? `<div class="ok-box">✅ Nenhuma falha gravada na memória da ECU!</div>`
+          : `<div class="ok-box" style="border-color:#334155;background:#101824;color:#94a3b8;">Conecte o cabo KKL via OTG (ou ative DEMO) para ler os DTCs.</div>`;
+      }
+    }
+
+    // Aba Grupos Livres / TBA
+    if (typeof s.customGroup === "number") {
+      selectedGrp = s.customGroup;
+      document.getElementById("grpLabel").textContent = "G" + String(selectedGrp).padStart(3, "0");
+    }
+    const cf = s.customFields || [];
+    if (cf.length > 0 && currentTab === "tba") {
+      document.getElementById("customFieldsGrid").innerHTML = cf.map(f => `
+        <div class="gauge-card">
+          <div class="g-label">${f.name}</div>
+          <div class="g-val" style="font-size:1.25rem;margin-top:4px;color:#22d3ee;">${f.text}</div>
+        </div>
+      `).join("");
+    }
+
+    // Aba Log K-Line
+    if (s.logText && s.logText !== lastLogText) {
+      lastLogText = s.logText;
+      const box = document.getElementById("logConsole");
+      box.textContent = s.logText;
+      box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  setInterval(() => {
+    if (!hasNative) return;
+    try {
+      const raw = window.OpenVAGBridge.getStateJson();
+      renderState(JSON.parse(raw));
+    } catch (e) {}
+  }, 120);
+</script>
+</body>
+</html>
